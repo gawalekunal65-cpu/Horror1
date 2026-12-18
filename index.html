@@ -1,0 +1,2188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MIRROR WORLD — 3D Psychological Horror</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Inter:wght@300;400;600;700&display=swap');
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #050507; color: #e5e5e5;
+    font-family: 'Inter', sans-serif;
+  }
+  .font-horror { font-family: 'Cinzel', serif; }
+
+  #gameCanvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+  }
+
+  /* Vignette & Fear Overlay */
+  #fearVignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.75) 100%);
+    transition: opacity 0.15s ease;
+  }
+  #dangerOverlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 11;
+    background: radial-gradient(circle at center, transparent 35%, rgba(140, 10, 20, 0.72) 100%);
+    opacity: 0; transition: opacity 0.12s ease;
+  }
+  #flashOverlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 12;
+    background: #fff; opacity: 0; transition: opacity 0.25s ease;
+  }
+
+  /* Crosshair */
+  #crosshair {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 6px; height: 6px; border-radius: 50%;
+    background: rgba(255,255,255,0.65);
+    box-shadow: 0 0 6px rgba(0,0,0,0.9);
+    pointer-events: none; z-index: 20;
+    transition: transform 0.12s ease, background 0.12s ease;
+  }
+  #crosshair.active {
+    transform: translate(-50%, -50%) scale(1.9);
+    background: #f87171;
+    box-shadow: 0 0 12px rgba(248,113,113,0.9);
+  }
+
+  /* Horror Button Styling */
+  .horror-btn {
+    background: linear-gradient(180deg, rgba(38,38,44,0.9), rgba(18,18,22,0.95));
+    border: 1px solid rgba(185, 28, 28, 0.45);
+    box-shadow: 0 4px 18px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.08);
+    transition: all 0.2s ease;
+  }
+  .horror-btn:hover {
+    border-color: rgba(239, 68, 68, 0.9);
+    background: linear-gradient(180deg, rgba(75,20,24,0.92), rgba(32,10,12,0.96));
+    box-shadow: 0 0 22px rgba(220, 38, 38, 0.35);
+    transform: translateY(-1px);
+  }
+  .horror-btn:active { transform: translateY(1px); }
+
+  .diff-btn.selected {
+    border-color: #ef4444;
+    background: rgba(153, 27, 27, 0.45);
+    box-shadow: 0 0 14px rgba(239,68,68,0.4);
+  }
+
+  /* Glitch Title Animation */
+  @keyframes subtleFlicker {
+    0%, 100% { opacity: 1; text-shadow: 0 0 24px rgba(220,38,38,0.55); }
+    48% { opacity: 0.96; }
+    50% { opacity: 0.72; text-shadow: 0 0 8px rgba(220,38,38,0.2); }
+    52% { opacity: 1; }
+    92% { opacity: 0.98; }
+    94% { opacity: 0.8; }
+  }
+  .flicker-title { animation: subtleFlicker 5s infinite; }
+
+  /* Subtle Scanlines */
+  .scanlines {
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.015) 0px,
+      rgba(255,255,255,0.015) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<!-- Atmospheric Overlays -->
+<div id="fearVignette" class="scanlines"></div>
+<div id="dangerOverlay"></div>
+<div id="flashOverlay"></div>
+
+<!-- HUD (Visible while playing) -->
+<div id="hud" class="hidden fixed inset-0 pointer-events-none z-20">
+  <div id="crosshair"></div>
+
+  <!-- Interact Prompt -->
+  <div id="interactPrompt" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 translate-y-6 bg-black/75 border border-red-900/60 px-4 py-1.5 rounded-lg text-sm tracking-wide text-gray-100 shadow-lg backdrop-blur-sm">
+    <span class="text-red-400 font-bold mr-1.5">[E]</span>
+    <span id="interactText">Interact</span>
+  </div>
+
+  <!-- Top-Left: Level & Objective -->
+  <div class="fixed top-5 left-5 max-w-sm bg-black/60 border border-white/10 rounded-xl px-4 py-3 backdrop-blur-md">
+    <div id="hudLevel" class="font-horror text-xs tracking-[0.22em] text-red-400 uppercase">Level 1 — The Beginning</div>
+    <div id="hudObjective" class="text-sm text-gray-200 mt-1 leading-snug">Explore the house and inspect the mirrors.</div>
+    <div id="hudRoom" class="text-[11px] text-gray-400 mt-1.5 uppercase tracking-wider">Location: Foyer</div>
+  </div>
+
+  <!-- Top-Right: Timer & Difficulty -->
+  <div class="fixed top-5 right-5 bg-black/60 border border-white/10 rounded-xl px-3.5 py-2 backdrop-blur-md text-right">
+    <div id="hudDiff" class="text-[11px] uppercase tracking-widest text-red-400 font-semibold">Normal</div>
+    <div id="hudTimer" class="text-xs text-gray-300 font-mono mt-0.5">00:00</div>
+  </div>
+
+  <!-- Bottom-Left: Inventory -->
+  <div class="fixed bottom-5 left-5 flex flex-col gap-2">
+    <div class="text-[11px] uppercase tracking-widest text-gray-400 pl-1">Inventory</div>
+    <div id="hudInventory" class="flex flex-wrap gap-2 max-w-md">
+      <div class="text-xs text-gray-500 italic bg-black/50 border border-white/10 px-3 py-1.5 rounded-lg">Empty</div>
+    </div>
+  </div>
+
+  <!-- Bottom-Right: Stamina & Status -->
+  <div class="fixed bottom-5 right-5 bg-black/60 border border-white/10 rounded-xl px-4 py-3 backdrop-blur-md w-52">
+    <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-gray-300 mb-1.5">
+      <span>Stamina</span>
+      <span id="hudStance" class="text-gray-400">Standing</span>
+    </div>
+    <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+      <div id="staminaBar" class="h-full bg-gradient-to-r from-red-700 to-red-400 w-full transition-all duration-75"></div>
+    </div>
+    <div class="flex items-center justify-between text-[11px] text-gray-400 mt-2">
+      <span>[F] Flashlight: <b id="hudFlashlight" class="text-amber-300">ON</b></span>
+      <span>[ESC] Pause</span>
+    </div>
+  </div>
+
+  <!-- Bottom-Center: Atmospheric Subtitle / Whisper -->
+  <div id="subtitleBox" class="fixed bottom-16 left-1/2 -translate-x-1/2 max-w-xl text-center opacity-0 transition-opacity duration-500">
+    <div id="subtitleText" class="bg-black/75 border border-white/10 px-5 py-2 rounded-xl text-sm text-gray-200 italic tracking-wide shadow-2xl"></div>
+  </div>
+</div>
+
+<!-- Click to Lock Pointer Overlay -->
+<div id="pointerLockPrompt" class="hidden fixed inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-center justify-center">
+  <div class="text-center bg-zinc-950/90 border border-red-900/50 rounded-2xl px-8 py-6 max-w-md shadow-2xl">
+    <h2 class="font-horror text-2xl text-red-400 tracking-widest mb-2">CLICK TO RESUME</h2>
+    <p class="text-sm text-gray-300 mb-5">Click anywhere on the screen to lock the camera and continue exploring.</p>
+    <button id="btnResumeLock" class="horror-btn px-6 py-2.5 rounded-xl text-sm font-semibold tracking-wider uppercase text-white cursor-pointer">Continue</button>
+  </div>
+</div>
+
+<!-- MAIN MENU -->
+<div id="mainMenu" class="fixed inset-0 z-40 bg-gradient-to-b from-black/80 via-black/65 to-black/90 flex items-center justify-center p-4">
+  <div class="w-full max-w-xl bg-zinc-950/85 border border-red-900/40 rounded-2xl p-7 md:p-9 shadow-2xl backdrop-blur-md">
+    <div class="text-center mb-7">
+      <div class="text-xs uppercase tracking-[0.35em] text-red-500/90 mb-2">A Psychological Horror Experience</div>
+      <h1 class="font-horror text-4xl md:text-5xl font-black tracking-[0.18em] text-gray-100 flicker-title">MIRROR WORLD</h1>
+      <p class="text-xs md:text-sm text-gray-400 mt-3 italic">"Every reflection remembers what you try to forget."</p>
+    </div>
+
+    <!-- Difficulty Selector -->
+    <div class="mb-6">
+      <div class="text-xs uppercase tracking-widest text-gray-400 text-center mb-2.5">Select Difficulty</div>
+      <div class="grid grid-cols-3 gap-2.5">
+        <button data-diff="easy" class="diff-btn horror-btn py-2.5 rounded-xl text-xs uppercase tracking-wider font-semibold text-gray-200 cursor-pointer">Easy</button>
+        <button data-diff="normal" class="diff-btn selected horror-btn py-2.5 rounded-xl text-xs uppercase tracking-wider font-semibold text-gray-200 cursor-pointer">Normal</button>
+        <button data-diff="nightmare" class="diff-btn horror-btn py-2.5 rounded-xl text-xs uppercase tracking-wider font-semibold text-gray-200 cursor-pointer">Nightmare</button>
+      </div>
+    </div>
+
+    <!-- Main Actions -->
+    <div class="flex flex-col gap-3 mb-6">
+      <button id="btnPlay" class="horror-btn w-full py-3.5 rounded-xl font-horror text-lg tracking-[0.2em] text-white uppercase cursor-pointer">Enter The House</button>
+      <button id="btnOpenSettings" class="horror-btn w-full py-2.5 rounded-xl text-sm tracking-widest text-gray-200 uppercase cursor-pointer">Settings</button>
+    </div>
+
+    <!-- Controls Overview -->
+    <div class="bg-black/50 border border-white/10 rounded-xl p-4 text-xs text-gray-400 grid grid-cols-2 gap-y-1.5 gap-x-4">
+      <div><span class="text-gray-200 font-semibold">WASD</span> — Move</div>
+      <div><span class="text-gray-200 font-semibold">Mouse</span> — Look Around</div>
+      <div><span class="text-gray-200 font-semibold">Shift</span> — Sprint</div>
+      <div><span class="text-gray-200 font-semibold">Ctrl / C</span> — Crouch</div>
+      <div><span class="text-gray-200 font-semibold">E</span> — Interact</div>
+      <div><span class="text-gray-200 font-semibold">F</span> — Flashlight</div>
+    </div>
+  </div>
+</div>
+
+<!-- PAUSE MENU -->
+<div id="pauseMenu" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-zinc-950/95 border border-red-900/50 rounded-2xl p-7 shadow-2xl text-center">
+    <h2 class="font-horror text-3xl tracking-[0.2em] text-gray-100 mb-6">PAUSED</h2>
+    <div class="flex flex-col gap-3">
+      <button id="btnResume" class="horror-btn py-3 rounded-xl text-sm uppercase tracking-widest text-white font-semibold cursor-pointer">Resume</button>
+      <button id="btnPauseSettings" class="horror-btn py-2.5 rounded-xl text-sm uppercase tracking-widest text-gray-200 cursor-pointer">Settings</button>
+      <button id="btnRestartLevel" class="horror-btn py-2.5 rounded-xl text-sm uppercase tracking-widest text-amber-300 cursor-pointer">Restart Level</button>
+      <button id="btnMainMenu" class="horror-btn py-2.5 rounded-xl text-sm uppercase tracking-widest text-red-400 cursor-pointer">Return to Main Menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- SETTINGS MODAL -->
+<div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-zinc-950 border border-red-900/50 rounded-2xl p-7 shadow-2xl">
+    <h2 class="font-horror text-2xl tracking-[0.18em] text-gray-100 mb-6 text-center">SETTINGS</h2>
+
+    <div class="space-y-5 text-sm">
+      <div>
+        <div class="flex justify-between mb-1.5">
+          <label class="text-gray-300">Mouse Sensitivity</label>
+          <span id="valSens" class="text-red-400 font-mono">1.0x</span>
+        </div>
+        <input id="optSens" type="range" min="0.4" max="2.5" step="0.1" value="1.0" class="w-full accent-red-600 cursor-pointer">
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1.5">
+          <label class="text-gray-300">Master Volume</label>
+          <span id="valVol" class="text-red-400 font-mono">80%</span>
+        </div>
+        <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.8" class="w-full accent-red-600 cursor-pointer">
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1.5">
+          <label class="text-gray-300">Mirror Reflection Quality</label>
+          <span id="valMirror" class="text-red-400 font-mono">Medium</span>
+        </div>
+        <select id="optMirror" class="w-full bg-zinc-900 border border-white/15 rounded-xl px-3 py-2 text-gray-200 cursor-pointer">
+          <option value="256">Low (256px — Fastest)</option>
+          <option value="512" selected>Medium (512px — Balanced)</option>
+          <option value="1024">High (1024px — Sharpest)</option>
+        </select>
+      </div>
+    </div>
+
+    <button id="btnCloseSettings" class="horror-btn w-full mt-7 py-2.5 rounded-xl text-sm uppercase tracking-widest text-white font-semibold cursor-pointer">Save & Close</button>
+  </div>
+</div>
+
+<!-- STUDY PUZZLE BOX KEYPAD OVERLAY -->
+<div id="keypadModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-xs bg-zinc-950 border border-red-900/60 rounded-2xl p-6 shadow-2xl text-center">
+    <div class="font-horror text-lg tracking-widest text-red-400 mb-1">STUDY PUZZLE BOX</div>
+    <p class="text-xs text-gray-400 mb-4">Enter the 3-digit code seen inside the mirrors<br><span class="text-gray-500">(Living Room • Bathroom • Bedroom)</span></p>
+    <div id="keypadDisplay" class="bg-black border border-white/15 rounded-xl py-3 text-3xl font-mono tracking-[0.5em] text-red-300 mb-4">---</div>
+    <div id="keypadError" class="text-xs text-red-500 h-4 mb-2"></div>
+    <div class="grid grid-cols-3 gap-2 mb-4" id="keypadButtons"></div>
+    <div class="grid grid-cols-2 gap-2">
+      <button id="btnKeypadClear" class="horror-btn py-2 rounded-xl text-xs uppercase tracking-wider text-gray-300 cursor-pointer">Clear</button>
+      <button id="btnKeypadClose" class="horror-btn py-2 rounded-xl text-xs uppercase tracking-wider text-red-400 cursor-pointer">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- GAME OVER SCREEN -->
+<div id="gameOverScreen" class="hidden fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-4">
+  <div class="text-center max-w-md bg-zinc-950/90 border border-red-800/70 rounded-2xl p-8 shadow-2xl">
+    <div class="text-xs uppercase tracking-[0.35em] text-red-500 mb-2">Your Reflection Claimed You</div>
+    <h2 class="font-horror text-4xl font-black tracking-[0.2em] text-red-500 mb-4">YOU DIED</h2>
+    <p id="deathReason" class="text-sm text-gray-400 mb-7">The reflection caught you in the dark.</p>
+    <div class="flex flex-col gap-3">
+      <button id="btnRetryLevel" class="horror-btn py-3 rounded-xl text-sm uppercase tracking-widest text-white font-semibold cursor-pointer">Retry Level</button>
+      <button id="btnGameOverMenu" class="horror-btn py-2.5 rounded-xl text-sm uppercase tracking-widest text-gray-300 cursor-pointer">Main Menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- VICTORY SCREEN -->
+<div id="victoryScreen" class="hidden fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-4">
+  <div class="text-center max-w-md bg-zinc-950/95 border border-emerald-700/50 rounded-2xl p-8 shadow-2xl">
+    <div class="text-xs uppercase tracking-[0.35em] text-emerald-400 mb-2">You Broke The Glass</div>
+    <h2 class="font-horror text-4xl font-black tracking-[0.18em] text-gray-100 mb-3">ESCAPED</h2>
+    <p class="text-sm text-gray-300 mb-6">You shattered the cursed mirrors and escaped the house before your reflection could take your place.</p>
+    <div class="bg-black/60 border border-white/10 rounded-xl p-4 mb-6 flex justify-around text-sm">
+      <div>
+        <div class="text-[11px] uppercase text-gray-400">Time</div>
+        <div id="victoryTime" class="font-mono text-lg text-emerald-300">00:00</div>
+      </div>
+      <div>
+        <div class="text-[11px] uppercase text-gray-400">Difficulty</div>
+        <div id="victoryDiff" class="font-semibold text-lg text-red-400 uppercase">Normal</div>
+      </div>
+    </div>
+    <button id="btnVictoryMenu" class="horror-btn w-full py-3 rounded-xl text-sm uppercase tracking-widest text-white font-semibold cursor-pointer">Return to Main Menu</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. PROCEDURAL WEB AUDIO ENGINE
+  // =========================================================================
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.masterGain = null;
+      this.volume = 0.8;
+      this.initialized = false;
+      this.droneOsc1 = null;
+      this.droneOsc2 = null;
+      this.droneGain = null;
+      this.heartbeatTimer = 0;
+      this.staticGain = null;
+    }
+
+    init() {
+      if (this.initialized) {
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.volume;
+        this.masterGain.connect(this.ctx.destination);
+
+        // Ambient dark drone
+        this.droneGain = this.ctx.createGain();
+        this.droneGain.gain.value = 0.14;
+        const droneFilter = this.ctx.createBiquadFilter();
+        droneFilter.type = 'lowpass';
+        droneFilter.frequency.value = 160;
+        this.droneGain.connect(droneFilter);
+        droneFilter.connect(this.masterGain);
+
+        this.droneOsc1 = this.ctx.createOscillator();
+        this.droneOsc1.type = 'sawtooth';
+        this.droneOsc1.frequency.value = 46;
+        this.droneOsc1.connect(this.droneGain);
+        this.droneOsc1.start();
+
+        this.droneOsc2 = this.ctx.createOscillator();
+        this.droneOsc2.type = 'triangle';
+        this.droneOsc2.frequency.value = 46.8;
+        this.droneOsc2.connect(this.droneGain);
+        this.droneOsc2.start();
+
+        // Proximity static/whisper bed
+        const bufferSize = this.ctx.sampleRate * 2;
+        const noiseBuf = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+        const noiseSrc = this.ctx.createBufferSource();
+        noiseSrc.buffer = noiseBuf;
+        noiseSrc.loop = true;
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1400;
+        bp.Q.value = 2.5;
+
+        this.staticGain = this.ctx.createGain();
+        this.staticGain.gain.value = 0.0;
+        noiseSrc.connect(bp);
+        bp.connect(this.staticGain);
+        this.staticGain.connect(this.masterGain);
+        noiseSrc.start();
+
+        this.initialized = true;
+      } catch (e) {
+        console.warn('Web Audio init failed:', e);
+      }
+    }
+
+    setVolume(v) {
+      this.volume = v;
+      if (this.masterGain) this.masterGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+    }
+
+    setDroneMood(isOtherSide) {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      this.droneOsc1.frequency.setTargetAtTime(isOtherSide ? 36 : 46, now, 0.5);
+      this.droneOsc2.frequency.setTargetAtTime(isOtherSide ? 39.2 : 46.8, now, 0.5);
+    }
+
+    playFootstep(intensity = 0.35, pitch = 110) {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(pitch + Math.random() * 25, now);
+      osc.frequency.exponentialRampToValueAtTime(35, now + 0.09);
+      gain.gain.setValueAtTime(intensity * 0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+
+    playDoorCreak() {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.linearRampToValueAtTime(310, now + 0.25);
+      osc.frequency.linearRampToValueAtTime(160, now + 0.55);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 650;
+      filter.Q.value = 6;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.62);
+    }
+
+    playWhisper() {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const len = Math.floor(this.ctx.sampleRate * 0.9);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1100 + Math.random() * 700, now);
+      bp.Q.value = 5;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.3);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(now);
+    }
+
+    playGlassShatter() {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      // High-pitched shards
+      for (let i = 0; i < 8; i++) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const start = now + Math.random() * 0.18;
+        osc.frequency.setValueAtTime(2200 + Math.random() * 3200, start);
+        osc.frequency.exponentialRampToValueAtTime(900 + Math.random() * 600, start + 0.16);
+        gain.gain.setValueAtTime(0.14, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + 0.19);
+      }
+      // Impact noise burst
+      const len = Math.floor(this.ctx.sampleRate * 0.35);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 1800;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.45;
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now);
+    }
+
+    playHorrorSting(intensity = 1.0) {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const freqs = [155.56, 164.81, 233.08, 311.13]; // Dissonant cluster
+      freqs.forEach(f => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.92, now + 1.1);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.11 * intensity, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 1.25);
+      });
+    }
+
+    playPickup() {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    }
+
+    playHeartbeat(strength) {
+      if (!this.initialized) return;
+      const now = this.ctx.currentTime;
+      const thump = (delay, vol) => {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(68, now + delay);
+        osc.frequency.exponentialRampToValueAtTime(32, now + delay + 0.14);
+        g.gain.setValueAtTime(vol * strength, now + delay);
+        g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.16);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now + delay);
+        osc.stop(now + delay + 0.18);
+      };
+      thump(0, 0.38);
+      thump(0.19, 0.24);
+    }
+
+    updateProximity(dt, fearLevel) {
+      if (!this.initialized) return;
+      if (this.staticGain) {
+        this.staticGain.gain.setTargetAtTime(fearLevel * 0.16, this.ctx.currentTime, 0.1);
+      }
+      if (fearLevel > 0.12) {
+        this.heartbeatTimer -= dt;
+        if (this.heartbeatTimer <= 0) {
+          this.playHeartbeat(fearLevel);
+          this.heartbeatTimer = Math.max(0.38, 1.15 - fearLevel * 0.75);
+        }
+      } else {
+        this.heartbeatTimer = 0.2;
+      }
+    }
+  }
+
+  // =========================================================================
+  // 2. PROCEDURAL CANVAS TEXTURES
+  // =========================================================================
+  const TextureFactory = {
+    createWood() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#241812';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 8; i++) {
+        const y = i * 32;
+        ctx.fillStyle = i % 2 === 0 ? '#2b1d16' : '#211510';
+        ctx.fillRect(0, y, 256, 30);
+        ctx.strokeStyle = '#120b08';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+        // Wood grain
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+        for (let g = 0; g < 6; g++) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + 4 + g * 4);
+          ctx.bezierCurveTo(85, y + g * 5, 170, y + 2 + g * 4, 256, y + 4 + g * 4);
+          ctx.stroke();
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 6);
+      return tex;
+    },
+
+    createWallpaper() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#25262b';
+      ctx.fillRect(0, 0, 256, 256);
+      // Vertical stripes + grime
+      for (let x = 0; x < 256; x += 32) {
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        ctx.fillRect(x, 0, 12, 256);
+      }
+      // Subtle peeling / stains
+      for (let i = 0; i < 30; i++) {
+        ctx.fillStyle = `rgba(12,10,10,${0.08 + Math.random() * 0.12})`;
+        ctx.beginPath();
+        ctx.arc(Math.random() * 256, Math.random() * 256, 8 + Math.random() * 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(3, 1.5);
+      return tex;
+    },
+
+    createTiles() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#2d3538';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = '#14191b';
+      ctx.lineWidth = 3;
+      for (let x = 0; x <= 256; x += 32) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke();
+      }
+      for (let y = 0; y <= 256; y += 32) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(4, 3);
+      return tex;
+    },
+
+    createCrackOverlay() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 512, 512);
+      const cx = 256, cy = 256;
+      ctx.strokeStyle = 'rgba(230,245,255,0.85)';
+      ctx.lineWidth = 2.5;
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        let x = cx, y = cy;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 5; s++) {
+          x += Math.cos(ang + (Math.random() - 0.5) * 0.4) * (35 + Math.random() * 35);
+          y += Math.sin(ang + (Math.random() - 0.5) * 0.4) * (35 + Math.random() * 35);
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      return tex;
+    },
+
+    createMirrorDigitTexture(digit, label) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 256, 256);
+      // Mirror flips horizontally, so draw mirrored so it reads clearly in the mirror!
+      ctx.save();
+      ctx.translate(256, 0);
+      ctx.scale(-1, 1);
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.95)';
+      ctx.shadowColor = '#ef4444';
+      ctx.shadowBlur = 18;
+      ctx.font = 'bold 148px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(digit), 128, 118);
+      ctx.font = 'bold 24px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(255, 180, 180, 0.9)';
+      ctx.fillText(label, 128, 215);
+      ctx.restore();
+      return new THREE.CanvasTexture(c);
+    }
+  };
+
+  // =========================================================================
+  // 3. GAME STATE & CONFIGURATION
+  // =========================================================================
+  const DIFFICULTY_CONFIG = {
+    easy:      { label: 'Easy',      entitySpeed: 2.35, detectRange: 8.5,  staminaRegen: 26, scareFreq: 18 },
+    normal:    { label: 'Normal',    entitySpeed: 3.15, detectRange: 11.5, staminaRegen: 20, scareFreq: 13 },
+    nightmare: { label: 'Nightmare', entitySpeed: 4.10, detectRange: 15.0, staminaRegen: 14, scareFreq: 8.5 }
+  };
+
+  const state = {
+    mode: 'menu', // menu, playing, paused, keypad, gameover, victory
+    difficulty: 'normal',
+    level: 1,
+    elapsedTime: 0,
+    sensitivity: 1.0,
+    mirrorRes: 512,
+    inOtherSide: false,
+
+    // Level progression flags
+    inspectedMirrors: new Set(),
+    hasStudyKey: false,
+    studyUnlocked: false,
+    puzzleCode: [4, 7, 2],
+    keypadInput: '',
+    hasMirrorShard: false,
+    portalActive: false,
+    soulShardsCollected: 0,
+    cursedMirrorsShattered: 0,
+    hasMasterKey: false,
+
+    // Player stats
+    stamina: 100,
+    isCrouching: false,
+    flashlightOn: true,
+    bobTimer: 0,
+    stepTimer: 0,
+    scareTimer: 10,
+    shakeTime: 0,
+    shakeIntensity: 0
+  };
+
+  const keys = {};
+  const audio = new AudioEngine();
+
+  // =========================================================================
+  // 4. THREE.JS SCENE, CAMERA, RENDERER
+  // =========================================================================
+  const canvas = document.getElementById('gameCanvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x060609);
+  scene.fog = new THREE.FogExp2(0x060609, 0.085);
+
+  const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
+  const player = {
+    pos: new THREE.Vector3(0, 1.65, 11.5),
+    yaw: 0,
+    pitch: 0,
+    radius: 0.38,
+    eyeHeight: 1.65
+  };
+
+  // Player Flashlight
+  const flashlight = new THREE.SpotLight(0xfff1d6, 2.8, 19, Math.PI / 4.8, 0.52, 1.3);
+  flashlight.castShadow = true;
+  flashlight.shadow.mapSize.set(512, 512);
+  const flashTarget = new THREE.Object3D();
+  scene.add(flashlight);
+  scene.add(flashTarget);
+  flashlight.target = flashTarget;
+
+  // Ambient + subtle moonlight
+  const ambientLight = new THREE.AmbientLight(0x1b2030, 0.55);
+  scene.add(ambientLight);
+
+  // =========================================================================
+  // 5. HOUSE GEOMETRY, COLLIDERS, DOORS, MIRRORS, INTERACTABLES
+  // =========================================================================
+  const colliders = []; // { minX, maxX, minZ, maxZ, id?, active? }
+  const interactables = []; // { mesh, type, id, label, action, active }
+  const doors = []; // { pivot, collider, isOpen, targetAngle, locked, id }
+  const mirrors = []; // { id, mesh, frame, rt, cam, normal, pos, width, height, crackMesh, cursed, shattered, isPortal }
+  const roomLights = [];
+  const mirrorOnlyGroup = new THREE.Group();
+  scene.add(mirrorOnlyGroup);
+
+  const otherSideParticles = (() => {
+    const geo = new THREE.BufferGeometry();
+    const count = 260;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 26;
+      pos[i * 3 + 1] = Math.random() * 3.5;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 26;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xef4444, size: 0.08, transparent: true, opacity: 0.7 });
+    const pts = new THREE.Points(geo, mat);
+    pts.visible = false;
+    scene.add(pts);
+    return pts;
+  })();
+
+  const texWood = TextureFactory.createWood();
+  const texWall = TextureFactory.createWallpaper();
+  const texTile = TextureFactory.createTiles();
+  const texCrack = TextureFactory.createCrackOverlay();
+
+  const matWood = new THREE.MeshStandardMaterial({ map: texWood, roughness: 0.78, metalness: 0.08 });
+  const matWall = new THREE.MeshStandardMaterial({ map: texWall, roughness: 0.9, metalness: 0.05 });
+  const matTile = new THREE.MeshStandardMaterial({ map: texTile, roughness: 0.55, metalness: 0.15 });
+  const matCeiling = new THREE.MeshStandardMaterial({ color: 0x16161b, roughness: 0.95 });
+  const matDarkWood = new THREE.MeshStandardMaterial({ color: 0x261710, roughness: 0.72 });
+  const matMetal = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.35, metalness: 0.85 });
+
+  function addBox(x, y, z, w, h, d, mat, addCol = true, colId = null) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    if (addCol) {
+      colliders.push({
+        minX: x - w / 2, maxX: x + w / 2,
+        minZ: z - d / 2, maxZ: z + d / 2,
+        id: colId, active: true
+      });
+    }
+    return mesh;
+  }
+
+  function addRoomLight(x, y, z, color, intensity, distance = 12) {
+    const light = new THREE.PointLight(color, intensity, distance, 1.5);
+    light.position.set(x, y, z);
+    scene.add(light);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 8, 8),
+      new THREE.MeshBasicMaterial({ color })
+    );
+    bulb.position.set(x, y + 0.15, z);
+    scene.add(bulb);
+    roomLights.push({ light, bulb, baseIntensity: intensity, flickerTimer: Math.random() * 5 });
+    return light;
+  }
+
+  function addDoor(x, z, rotY, id, locked = false, label = 'Door') {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 0, z);
+    pivot.rotation.y = rotY;
+    scene.add(pivot);
+
+    const doorW = 1.6, doorH = 2.6, doorD = 0.12;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, doorD), matDarkWood);
+    mesh.position.set(doorW / 2, doorH / 2, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    pivot.add(mesh);
+
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matMetal);
+    knob.position.set(doorW - 0.18, 1.15, 0.09);
+    pivot.add(knob);
+    const knob2 = knob.clone();
+    knob2.position.z = -0.09;
+    pivot.add(knob2);
+
+    // Collider for closed door
+    const isAlongZ = Math.abs(Math.sin(rotY)) > 0.5;
+    const col = isAlongZ
+      ? { minX: x - 0.2, maxX: x + 0.2, minZ: z - doorW, maxZ: z + 0.1, id, active: true }
+      : { minX: x - 0.1, maxX: x + doorW, minZ: z - 0.2, maxZ: z + 0.2, id, active: true };
+    colliders.push(col);
+
+    const doorObj = { pivot, mesh, collider: col, isOpen: false, baseRotY: rotY, targetAngle: rotY, locked, id, label };
+    doors.push(doorObj);
+
+    interactables.push({
+      mesh,
+      type: 'door',
+      id,
+      active: true,
+      getLabel: () => {
+        if (doorObj.id === 'exit_door') {
+          return state.hasMasterKey ? 'Unlock Front Exit & Escape' : 'Locked Front Exit (Need Master Key)';
+        }
+        if (doorObj.locked) {
+          return (doorObj.id === 'study_door' && state.hasStudyKey)
+            ? 'Unlock Study Door'
+            : `Locked ${doorObj.label}`;
+        }
+        return doorObj.isOpen ? `Close ${doorObj.label}` : `Open ${doorObj.label}`;
+      },
+      action: () => handleDoorInteract(doorObj)
+    });
+
+    return doorObj;
+  }
+
+  function addMirror(id, x, y, z, rotY, w, h, isPortal = false, cursed = false) {
+    const rt = new THREE.WebGLRenderTarget(state.mirrorRes, state.mirrorRes, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat
+    });
+
+    const cam = new THREE.PerspectiveCamera(68, w / h, 0.1, 35);
+
+    // Mirror plane with horizontally flipped UVs for true reflection
+    const geo = new THREE.PlaneGeometry(w, h);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setX(i, 1 - uv.getX(i));
+    }
+    uv.needsUpdate = true;
+
+    const mat = new THREE.MeshBasicMaterial({ map: rt.texture });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotY;
+    scene.add(mesh);
+
+    // Ornate dark frame
+    const frameGroup = new THREE.Group();
+    frameGroup.position.set(x, y, z);
+    frameGroup.rotation.y = rotY;
+    const fw = 0.12, fd = 0.1;
+    const fMat = isPortal
+      ? new THREE.MeshStandardMaterial({ color: 0x3a1818, metalness: 0.7, roughness: 0.3 })
+      : matDarkWood;
+    const topF = new THREE.Mesh(new THREE.BoxGeometry(w + fw * 2, fw, fd), fMat);
+    topF.position.set(0, h / 2 + fw / 2, -0.02);
+    const botF = topF.clone(); botF.position.y = -h / 2 - fw / 2;
+    const leftF = new THREE.Mesh(new THREE.BoxGeometry(fw, h, fd), fMat);
+    leftF.position.set(-w / 2 - fw / 2, 0, -0.02);
+    const rightF = leftF.clone(); rightF.position.x = w / 2 + fw / 2;
+    frameGroup.add(topF, botF, leftF, rightF);
+    scene.add(frameGroup);
+
+    // Crack overlay (initially hidden)
+    const crackMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ map: texCrack, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    crackMesh.position.set(x, y, z);
+    crackMesh.rotation.y = rotY;
+    const normal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY).normalize();
+    crackMesh.position.addScaledVector(normal, 0.015);
+    crackMesh.visible = false;
+    scene.add(crackMesh);
+
+    const mirrorObj = {
+      id, mesh, frameGroup, rt, cam, normal,
+      pos: new THREE.Vector3(x, y, z),
+      w, h, crackMesh, isPortal, cursed, shattered: false
+    };
+    mirrors.push(mirrorObj);
+
+    interactables.push({
+      mesh,
+      type: 'mirror',
+      id,
+      active: true,
+      getLabel: () => {
+        if (isPortal) {
+          if (state.level === 3 && state.inOtherSide) {
+            return state.soulShardsCollected >= 3 ? 'Return Through Portal Mirror' : `Portal Sealed (${state.soulShardsCollected}/3 Soul Shards)`;
+          }
+          if (state.level === 2 && state.portalActive) return 'Step Into The Mirror World';
+          return 'Inspect Tall Hallway Mirror';
+        }
+        if (state.level === 4 && mirrorObj.cursed && !mirrorObj.shattered) {
+          return 'Shatter Cursed Mirror';
+        }
+        return 'Inspect Mirror';
+      },
+      action: () => handleMirrorInteract(mirrorObj)
+    });
+
+    return mirrorObj;
+  }
+
+  // Build the 6-Room House
+  function buildHouse() {
+    const H = 3.6; // Wall height
+    const T = 0.25; // Wall thickness
+
+    // Floors & Ceilings
+    addBox(0, -0.1, 1, 26, 0.2, 27, matWood, false);
+    addBox(7, -0.09, 2, 8, 0.2, 8, matTile, false); // Bathroom tiled floor
+    addBox(0, H + 0.1, 1, 26, 0.2, 27, matCeiling, false);
+
+    // Outer Perimeter Walls
+    addBox(-13, H / 2, -3, T, H, 18, matWall); // Far West (Living + Bedroom)
+    addBox(12, H / 2, -7, T, H, 10, matWall);  // Far East (Study)
+    addBox(11, H / 2, 2, T, H, 8, matTile);    // Far East (Bathroom)
+    addBox(0, H / 2, -12, 26, H, T, matWall);  // Far North wall
+    addBox(-6, H / 2, 10, T, H, 8, matWall);   // Foyer West
+    addBox(6, H / 2, 10, T, H, 8, matWall);    // Foyer East
+    // Foyer South wall with Front Exit Door gap (-0.8..0.8)
+    addBox(-3.4, H / 2, 14, 5.2, H, T, matWall);
+    addBox(3.4, H / 2, 14, 5.2, H, T, matWall);
+    addBox(0, 3.1, 14, 1.8, 1.0, T, matWall, false);
+    addDoor(-0.8, 13.9, 0, 'exit_door', true, 'Front Exit Door');
+
+    // Foyer to Hallway divider (z = 6, open archway x = -2.2..2.2)
+    addBox(-4.1, H / 2, 6, 3.8, H, T, matWall);
+    addBox(4.1, H / 2, 6, 3.8, H, T, matWall);
+    // Living Room & Bathroom South walls (z = 6)
+    addBox(-9.5, H / 2, 6, 7, H, T, matWall);
+    addBox(8.5, H / 2, 6, 5, H, T, matTile);
+
+    // Living Room / Bedroom divider (z = -2)
+    addBox(-8, H / 2, -2, 10, H, T, matWall);
+    // Bathroom / Study divider (z = -2)
+    addBox(7.5, H / 2, -2, 9, H, T, matWall);
+
+    // Main Hallway West Wall (x = -3) with doorways at z=1.2..2.8 (Living) and z=-7.8..-6.2 (Bedroom)
+    addBox(-3, H / 2, 4.4, T, H, 3.2, matWall);
+    addBox(-3, H / 2, -2.5, T, H, 7.4, matWall);
+    addBox(-3, H / 2, -9.9, T, H, 4.2, matWall);
+    addDoor(-3, 2.8, Math.PI / 2, 'living_door', false, 'Living Room Door');
+    addDoor(-3, -6.2, Math.PI / 2, 'bedroom_door', false, 'Bedroom Door');
+
+    // Main Hallway East Wall (x = 3) with doorways at z=1.2..2.8 (Bathroom) and z=-7.8..-6.2 (Study)
+    addBox(3, H / 2, 4.4, T, H, 3.2, matWall);
+    addBox(3, H / 2, -2.5, T, H, 7.4, matWall);
+    addBox(3, H / 2, -9.9, T, H, 4.2, matWall);
+    addDoor(3, 2.8, Math.PI / 2, 'bathroom_door', false, 'Bathroom Door');
+    addDoor(3, -6.2, Math.PI / 2, 'study_door', true, 'Study Door');
+
+    // ---- FURNITURE ----
+    // Foyer: Coat rack & console table
+    addBox(4.8, 0.5, 10, 1.0, 1.0, 2.2, matDarkWood);
+    // Living Room: Sofa, Coffee Table, Fireplace
+    addBox(-8.5, 0.45, 4.8, 3.6, 0.9, 1.2, new THREE.MeshStandardMaterial({ color: 0x3b1f22, roughness: 0.9 }));
+    addBox(-8.5, 0.28, 2.4, 2.2, 0.56, 1.1, matDarkWood);
+    addBox(-12.4, 0.9, 2.0, 0.9, 1.8, 2.6, new THREE.MeshStandardMaterial({ color: 0x2a2727, roughness: 0.95 }));
+    // Bathroom: Sink counter & cabinet
+    addBox(10.3, 0.5, 2.0, 0.9, 1.0, 2.0, matTile);
+    addBox(7.2, 0.5, 5.2, 1.6, 1.0, 0.9, matDarkWood);
+    // Bedroom: Bed, Nightstand, Wardrobe
+    addBox(-9.5, 0.35, -9.5, 2.8, 0.7, 3.4, new THREE.MeshStandardMaterial({ color: 0x2b2435, roughness: 0.9 }));
+    addBox(-6.8, 0.4, -10.6, 1.0, 0.8, 1.0, matDarkWood); // Nightstand (Key goes here!)
+    addBox(-12.2, 1.2, -5.0, 1.0, 2.4, 2.2, matDarkWood);
+    // Study: Desk & Bookshelf
+    addBox(8.5, 0.45, -9.2, 2.6, 0.9, 1.2, matDarkWood); // Desk (Puzzle box goes here!)
+    addBox(11.3, 1.3, -5.0, 0.8, 2.6, 3.0, matDarkWood);
+
+    // ---- MIRRORS ----
+    // 1. Foyer Mirror (Cursed in L4)
+    addMirror('foyer_mirror', -5.82, 1.75, 10.0, Math.PI / 2, 1.8, 2.3, false, true);
+    // 2. Hallway Portal Mirror (North end)
+    addMirror('portal_mirror', 0, 1.75, -11.82, 0, 2.2, 2.7, true, false);
+    // 3. Living Room Mirror (Cursed in L4)
+    addMirror('living_mirror', -11.9, 2.35, 2.0, Math.PI / 2, 1.7, 1.4, false, true);
+    // 4. Bathroom Vanity Mirror (Cursed in L4)
+    addMirror('bathroom_mirror', 10.82, 1.85, 2.0, -Math.PI / 2, 1.6, 1.5, false, true);
+    // 5. Bedroom Tall Mirror
+    addMirror('bedroom_mirror', -12.82, 1.65, -8.5, Math.PI / 2, 1.5, 2.3, false, false);
+    // 6. Study Antique Mirror
+    addMirror('study_mirror', 11.82, 1.8, -8.8, -Math.PI / 2, 1.6, 2.0, false, false);
+
+    // ---- ROOM LIGHTS ----
+    addRoomLight(0, 3.2, 10.0, 0xffd2a1, 1.15, 13);    // Foyer
+    addRoomLight(0, 3.2, -2.5, 0xcbd5e1, 0.85, 14);    // Hallway
+    addRoomLight(-8.5, 3.1, 2.0, 0xffb36b, 1.0, 13);   // Living Room
+    addRoomLight(7.0, 3.1, 2.0, 0xa5f3fc, 1.0, 11);    // Bathroom
+    addRoomLight(-8.5, 3.1, -7.0, 0xc4b5fd, 0.85, 12); // Bedroom
+    addRoomLight(8.0, 3.1, -7.0, 0xfde68a, 0.95, 12);  // Study
+  }
+
+  // =========================================================================
+  // 6. COLLECTIBLES, PUZZLE BOX & MIRROR-ONLY CLUES
+  // =========================================================================
+  let studyKeyMesh, puzzleBoxMesh;
+  const soulShardMeshes = [];
+  const mirrorCluePlanes = [];
+
+  function buildItemsAndClues() {
+    // Brass Study Key (Bedroom Nightstand)
+    studyKeyMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.03, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9, roughness: 0.25, emissive: 0x451a03 })
+    );
+    studyKeyMesh.position.set(-6.8, 0.92, -10.6);
+    studyKeyMesh.rotation.x = Math.PI / 2;
+    scene.add(studyKeyMesh);
+
+    interactables.push({
+      mesh: studyKeyMesh,
+      type: 'item',
+      id: 'study_key',
+      active: true,
+      getLabel: () => 'Pick Up Brass Study Key',
+      action: () => {
+        state.hasStudyKey = true;
+        studyKeyMesh.visible = false;
+        interactables.find(i => i.id === 'study_key').active = false;
+        audio.playPickup();
+        showSubtitle('You picked up the Brass Study Key.');
+        updateHUD();
+      }
+    });
+
+    // Study Puzzle Box (On Study Desk)
+    puzzleBoxMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.35, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x3f2318, metalness: 0.4, roughness: 0.4, emissive: 0x1a0808 })
+    );
+    puzzleBoxMesh.position.set(8.5, 1.08, -9.2);
+    scene.add(puzzleBoxMesh);
+
+    interactables.push({
+      mesh: puzzleBoxMesh,
+      type: 'puzzle',
+      id: 'puzzle_box',
+      active: true,
+      getLabel: () => state.hasMirrorShard ? 'Puzzle Box (Opened)' : 'Inspect Study Puzzle Box',
+      action: () => {
+        if (state.hasMirrorShard) {
+          showSubtitle('The puzzle box is already empty.');
+          return;
+        }
+        if (state.level < 2) {
+          showSubtitle('A locked 3-digit box. The symbols look reversed, as if meant for a mirror...');
+          return;
+        }
+        openKeypad();
+      }
+    });
+
+    // 3 Soul Shards (Active only in Level 3 - The Other Side)
+    const shardPositions = [
+      new THREE.Vector3(-8.5, 1.25, 2.4),  // Living Room
+      new THREE.Vector3(-9.5, 1.35, -6.5), // Bedroom
+      new THREE.Vector3(8.5, 1.35, -7.2)   // Study
+    ];
+    shardPositions.forEach((pos, idx) => {
+      const m = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.4, roughness: 0.1 })
+      );
+      m.position.copy(pos);
+      m.visible = false;
+      scene.add(m);
+      soulShardMeshes.push(m);
+
+      interactables.push({
+        mesh: m,
+        type: 'shard',
+        id: `soul_shard_${idx}`,
+        active: false,
+        getLabel: () => 'Collect Soul Shard',
+        action: () => {
+          m.visible = false;
+          interactables.find(i => i.id === `soul_shard_${idx}`).active = false;
+          state.soulShardsCollected++;
+          audio.playPickup();
+          audio.playWhisper();
+          showSubtitle(`Collected Soul Shard (${state.soulShardsCollected}/3).`);
+          if (state.soulShardsCollected >= 3) {
+            showSubtitle('All 3 Soul Shards collected! Return to the Hallway Portal Mirror!');
+          }
+          updateHUD();
+        }
+      });
+    });
+
+    // Mirror-Only Hidden Digits (Visible ONLY inside reflections!)
+    rebuildMirrorClues();
+  }
+
+  function rebuildMirrorClues() {
+    mirrorCluePlanes.forEach(p => mirrorOnlyGroup.remove(p));
+    mirrorCluePlanes.length = 0;
+
+    // Generate 3 random digits
+    state.puzzleCode = [
+      Math.floor(Math.random() * 8) + 1,
+      Math.floor(Math.random() * 8) + 1,
+      Math.floor(Math.random() * 8) + 1
+    ];
+
+    // Place each digit on the wall OPPOSITE its room's mirror so it shows clearly in the mirror!
+    const specs = [
+      { digit: state.puzzleCode[0], label: '1: LIVING',   pos: [-3.25, 2.1, 2.0],  rotY: -Math.PI / 2 },
+      { digit: state.puzzleCode[1], label: '2: BATHROOM', pos: [3.25, 2.0, 2.0],   rotY: Math.PI / 2 },
+      { digit: state.puzzleCode[2], label: '3: BEDROOM',  pos: [-3.25, 2.0, -8.5], rotY: -Math.PI / 2 }
+    ];
+
+    specs.forEach(s => {
+      const tex = TextureFactory.createMirrorDigitTexture(s.digit, s.label);
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, 1.5),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })
+      );
+      plane.position.set(...s.pos);
+      plane.rotation.y = s.rotY;
+      mirrorOnlyGroup.add(plane);
+      mirrorCluePlanes.push(plane);
+    });
+  }
+
+  // =========================================================================
+  // 7. REFLECTION AVATAR & HUNTING ENTITY
+  // =========================================================================
+  function createHumanoidAvatar() {
+    const group = new THREE.Group();
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0f, roughness: 0.85 });
+    const paleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.65 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+    // Torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.72, 0.24), darkMat);
+    torso.position.y = 1.12;
+    group.add(torso);
+
+    // Head group (for eerie head-tracking)
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 1.62, 0);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), paleMat);
+    headGroup.add(head);
+
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), eyeMat);
+    eyeL.position.set(-0.065, 0.03, -0.145);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.065;
+    headGroup.add(eyeL, eyeR);
+    group.add(headGroup);
+
+    // Limbs
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.66, 0.13), darkMat);
+    armL.position.set(-0.32, 1.12, 0);
+    const armR = armL.clone(); armR.position.x = 0.32;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.75, 0.16), darkMat);
+    legL.position.set(-0.12, 0.38, 0);
+    const legR = legL.clone(); legR.position.x = 0.12;
+    group.add(armL, armR, legL, legR);
+
+    scene.add(group);
+    return { group, headGroup, armL, armR, legL, legR, eyeMat };
+  }
+
+  const reflectionAvatar = createHumanoidAvatar();
+  reflectionAvatar.group.visible = false;
+
+  // Reflection anomaly state (Levels 1 & 2)
+  const reflState = {
+    history: [], // stores recent player transforms for subtle lag
+    frozen: false,
+    freezeTimer: 0,
+    stareMode: false
+  };
+
+  // Physical Hunting Entity (Levels 3 & 4)
+  const entity = {
+    avatar: createHumanoidAvatar(),
+    active: false,
+    pos: new THREE.Vector3(0, 0, -9),
+    waypoints: [
+      new THREE.Vector3(0, 0, -9.5),
+      new THREE.Vector3(0, 0, 2.0),
+      new THREE.Vector3(-8.0, 0, 2.0),
+      new THREE.Vector3(0, 0, 8.5),
+      new THREE.Vector3(7.0, 0, 2.0),
+      new THREE.Vector3(-8.0, 0, -7.0),
+      new THREE.Vector3(7.5, 0, -7.0)
+    ],
+    wpIndex: 0,
+    chasing: false,
+    stepTimer: 0
+  };
+  entity.avatar.group.visible = false;
+
+  // =========================================================================
+  // 8. INTERACTION & LEVEL PROGRESSION LOGIC
+  // =========================================================================
+  let subtitleTimeout = null;
+  function showSubtitle(text, duration = 4200) {
+    const box = document.getElementById('subtitleBox');
+    const el = document.getElementById('subtitleText');
+    el.textContent = text;
+    box.style.opacity = '1';
+    clearTimeout(subtitleTimeout);
+    subtitleTimeout = setTimeout(() => { box.style.opacity = '0'; }, duration);
+  }
+
+  function triggerScreenFlash(duration = 250) {
+    const f = document.getElementById('flashOverlay');
+    f.style.opacity = '0.7';
+    setTimeout(() => { f.style.opacity = '0'; }, duration);
+  }
+
+  function triggerShake(time = 0.35, intensity = 0.12) {
+    state.shakeTime = time;
+    state.shakeIntensity = intensity;
+  }
+
+  function handleDoorInteract(door) {
+    if (door.id === 'exit_door') {
+      if (state.hasMasterKey) {
+        audio.playDoorCreak();
+        triggerVictory();
+      } else {
+        audio.playDoorCreak();
+        showSubtitle('The Front Exit is sealed shut. I need the Master Key.');
+      }
+      return;
+    }
+    if (door.locked) {
+      if (door.id === 'study_door' && state.hasStudyKey) {
+        door.locked = false;
+        state.studyUnlocked = true;
+        audio.playPickup();
+        audio.playDoorCreak();
+        door.isOpen = true;
+        door.targetAngle = door.baseRotY + Math.PI * 0.52;
+        door.collider.active = false;
+        if (state.level === 1) {
+          advanceToLevel(2);
+        } else {
+          showSubtitle('Unlocked the Study Door.');
+        }
+      } else {
+        audio.playDoorCreak();
+        showSubtitle('It is locked. I should search the house for a key.');
+      }
+      return;
+    }
+    door.isOpen = !door.isOpen;
+    door.targetAngle = door.isOpen ? door.baseRotY + Math.PI * 0.52 : door.baseRotY;
+    door.collider.active = !door.isOpen;
+    audio.playDoorCreak();
+  }
+
+  function handleMirrorInteract(mirror) {
+    if (state.level === 1) {
+      if (!state.inspectedMirrors.has(mirror.id)) {
+        state.inspectedMirrors.add(mirror.id);
+        audio.playWhisper();
+        if (state.inspectedMirrors.size === 1) {
+          showSubtitle('Did my reflection just move a split second too late...?');
+        } else if (state.inspectedMirrors.size === 2) {
+          audio.playHorrorSting(0.7);
+          showSubtitle('Something is wrong with these mirrors. Find the Brass Study Key.');
+        }
+        updateHUD();
+      } else {
+        showSubtitle('My reflection is staring back at me...');
+      }
+      return;
+    }
+
+    if (state.level === 2) {
+      if (mirror.isPortal && state.portalActive) {
+        enterOtherSide();
+        return;
+      }
+      audio.playWhisper();
+      showSubtitle('Look closely at the reflection... there is something written on the wall behind me.');
+      return;
+    }
+
+    if (state.level === 3 && mirror.isPortal) {
+      if (state.soulShardsCollected >= 3) {
+        exitOtherSide();
+      } else {
+        showSubtitle(`The portal refuses to open. Collect all 3 Soul Shards (${state.soulShardsCollected}/3).`);
+      }
+      return;
+    }
+
+    if (state.level === 4 && mirror.cursed && !mirror.shattered) {
+      mirror.shattered = true;
+      mirror.crackMesh.visible = true;
+      state.cursedMirrorsShattered++;
+      audio.playGlassShatter();
+      audio.playHorrorSting(0.9);
+      triggerShake(0.45, 0.16);
+      triggerScreenFlash(180);
+
+      if (state.cursedMirrorsShattered >= 3) {
+        state.hasMasterKey = true;
+        showSubtitle('All 3 Cursed Mirrors shattered! You obtained the Front Door Master Key! ESCAPE NOW!', 6000);
+      } else {
+        showSubtitle(`Cursed Mirror shattered (${state.cursedMirrorsShattered}/3)! The entity heard that!`);
+      }
+      updateHUD();
+      return;
+    }
+
+    showSubtitle('Cold glass...');
+  }
+
+  function advanceToLevel(lvl) {
+    state.level = lvl;
+    if (lvl === 2) {
+      audio.playHorrorSting(0.85);
+      showSubtitle('LEVEL 2: SOMETHING IS WRONG — Reflections are moving on their own. Find the 3 hidden mirror digits for the Study Puzzle Box.', 6000);
+    } else if (lvl === 3) {
+      showSubtitle('LEVEL 3: THE OTHER SIDE — Collect 3 Soul Shards and avoid the Reflection Creature!', 6000);
+    } else if (lvl === 4) {
+      showSubtitle('LEVEL 4: THE FINAL REFLECTION — It escaped the mirrors! Shatter 3 Cursed Mirrors (Foyer, Living Room, Bathroom) to get the Master Key!', 6500);
+    }
+    updateHUD();
+  }
+
+  function enterOtherSide() {
+    state.inOtherSide = true;
+    advanceToLevel(3);
+    audio.playGlassShatter();
+    audio.setDroneMood(true);
+    triggerScreenFlash(350);
+    triggerShake(0.5, 0.15);
+
+    // Distorted world visuals
+    scene.background.setHex(0x14040a);
+    scene.fog.color.setHex(0x14040a);
+    scene.fog.density = 0.12;
+    ambientLight.color.setHex(0x3b0f1e);
+    otherSideParticles.visible = true;
+
+    // Enable 3 Soul Shards
+    soulShardMeshes.forEach((m, idx) => {
+      m.visible = true;
+      interactables.find(i => i.id === `soul_shard_${idx}`).active = true;
+    });
+
+    // Spawn Reflection Creature in Foyer
+    entity.active = true;
+    entity.avatar.group.visible = true;
+    entity.pos.set(0, 0, 9.5);
+    entity.wpIndex = 1;
+    player.pos.set(0, player.eyeHeight, -10.2);
+    player.yaw = Math.PI;
+  }
+
+  function exitOtherSide() {
+    state.inOtherSide = false;
+    advanceToLevel(4);
+    audio.playGlassShatter();
+    audio.setDroneMood(false);
+    triggerScreenFlash(350);
+    triggerShake(0.5, 0.15);
+
+    // Return to dark house
+    scene.background.setHex(0x060609);
+    scene.fog.color.setHex(0x060609);
+    scene.fog.density = 0.088;
+    ambientLight.color.setHex(0x1b2030);
+    otherSideParticles.visible = false;
+
+    // Entity breaks free into the real house!
+    entity.active = true;
+    entity.avatar.group.visible = true;
+    entity.pos.set(0, 0, 10.0);
+    entity.wpIndex = 1;
+    player.pos.set(0, player.eyeHeight, -10.2);
+    player.yaw = Math.PI;
+  }
+
+  // =========================================================================
+  // 9. KEYPAD PUZZLE UI
+  // =========================================================================
+  const keypadModal = document.getElementById('keypadModal');
+  const keypadDisplay = document.getElementById('keypadDisplay');
+  const keypadError = document.getElementById('keypadError');
+
+  function initKeypadUI() {
+    const container = document.getElementById('keypadButtons');
+    for (let n = 1; n <= 9; n++) {
+      const btn = document.createElement('button');
+      btn.className = 'horror-btn py-2.5 rounded-xl font-mono text-lg text-gray-100 cursor-pointer';
+      btn.textContent = n;
+      btn.addEventListener('click', () => {
+        if (state.keypadInput.length >= 3) return;
+        state.keypadInput += String(n);
+        keypadDisplay.textContent = state.keypadInput.padEnd(3, '-');
+        audio.playPickup();
+        if (state.keypadInput.length === 3) checkKeypadCode();
+      });
+      container.appendChild(btn);
+    }
+    document.getElementById('btnKeypadClear').addEventListener('click', () => {
+      state.keypadInput = '';
+      keypadDisplay.textContent = '---';
+      keypadError.textContent = '';
+    });
+    document.getElementById('btnKeypadClose').addEventListener('click', closeKeypad);
+  }
+
+  function openKeypad() {
+    state.mode = 'keypad';
+    state.keypadInput = '';
+    keypadDisplay.textContent = '---';
+    keypadError.textContent = '';
+    keypadModal.classList.remove('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function closeKeypad() {
+    keypadModal.classList.add('hidden');
+    state.mode = 'playing';
+    canvas.requestPointerLock();
+  }
+
+  function checkKeypadCode() {
+    const target = state.puzzleCode.join('');
+    if (state.keypadInput === target) {
+      state.hasMirrorShard = true;
+      state.portalActive = true;
+      audio.playGlassShatter();
+      audio.playHorrorSting(0.8);
+      closeKeypad();
+      showSubtitle('The box clicks open! You found the Silver Mirror Shard. The Hallway Portal Mirror is now active!', 6000);
+      updateHUD();
+    } else {
+      keypadError.textContent = 'Incorrect code. Check the mirrors.';
+      audio.playDoorCreak();
+      setTimeout(() => {
+        state.keypadInput = '';
+        keypadDisplay.textContent = '---';
+      }, 650);
+    }
+  }
+
+  // =========================================================================
+  // 10. COLLISION, MOVEMENT & RAYCAST INTERACTION
+  // =========================================================================
+  function collidesAt(x, z, r = player.radius) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (!c.active) continue;
+      if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getCurrentRoomName(x, z) {
+    if (z >= 6) return 'Foyer';
+    if (x < -3 && z >= -2) return 'Living Room';
+    if (x > 3 && z >= -2) return 'Bathroom';
+    if (x < -3 && z < -2) return 'Bedroom';
+    if (x > 3 && z < -2) return 'Study';
+    return 'Main Hallway';
+  }
+
+  const raycaster = new THREE.Raycaster();
+  raycaster.far = 3.2;
+  let currentInteractable = null;
+
+  function updateInteractionRay() {
+    raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+    const activeMeshes = interactables.filter(i => i.active).map(i => i.mesh);
+    const hits = raycaster.intersectObjects(activeMeshes, false);
+
+    const crosshair = document.getElementById('crosshair');
+    const prompt = document.getElementById('interactPrompt');
+    const textEl = document.getElementById('interactText');
+
+    if (hits.length > 0) {
+      const hitMesh = hits[0].object;
+      currentInteractable = interactables.find(i => i.mesh === hitMesh && i.active);
+      if (currentInteractable) {
+        crosshair.classList.add('active');
+        textEl.textContent = currentInteractable.getLabel();
+        prompt.classList.remove('hidden');
+        return;
+      }
+    }
+    currentInteractable = null;
+    crosshair.classList.remove('active');
+    prompt.classList.add('hidden');
+  }
+
+  // =========================================================================
+  // 11. REAL-TIME 3D MIRROR RENDERING & REFLECTION BEHAVIOR
+  // =========================================================================
+  function updateReflectionAvatar(dt, now) {
+    // Record player history for subtle lag
+    reflState.history.push({
+      t: now,
+      x: player.pos.x,
+      y: player.pos.y - player.eyeHeight,
+      z: player.pos.z,
+      yaw: player.yaw,
+      pitch: player.pitch
+    });
+    if (reflState.history.length > 45) reflState.history.shift();
+
+    // Level 3: Reflections disappear completely in The Other Side!
+    if (state.level === 3 && state.inOtherSide) {
+      return;
+    }
+
+    const av = reflectionAvatar;
+    if (state.level === 1) {
+      // Subtle 0.25s lag + occasional 2s freeze
+      reflState.freezeTimer -= dt;
+      if (reflState.freezeTimer <= 0) {
+        reflState.frozen = Math.random() < 0.22;
+        reflState.freezeTimer = reflState.frozen ? 1.8 : 4.5 + Math.random() * 4;
+      }
+      if (!reflState.frozen) {
+        const sample = reflState.history[Math.max(0, reflState.history.length - 12)];
+        av.group.position.set(sample.x, 0, sample.z);
+        av.group.rotation.y = sample.yaw;
+        av.headGroup.rotation.x = sample.pitch * 0.6;
+        av.headGroup.rotation.z = Math.sin(now * 0.7) * 0.06;
+      }
+    } else {
+      // Level 2 & 4: Independent creepy behavior — freezes, stares straight at player!
+      reflState.freezeTimer -= dt;
+      if (reflState.freezeTimer <= 0) {
+        reflState.frozen = Math.random() < 0.55;
+        reflState.freezeTimer = 2.5 + Math.random() * 3.5;
+      }
+      if (!reflState.frozen) {
+        av.group.position.lerp(new THREE.Vector3(player.pos.x, 0, player.pos.z), dt * 2.2);
+      }
+      // Head eerily tracks the player's camera
+      const dx = player.pos.x - av.group.position.x;
+      const dz = player.pos.z - av.group.position.z;
+      const targetYaw = Math.atan2(-dx, -dz);
+      av.group.rotation.y = targetYaw;
+      av.headGroup.rotation.z = Math.sin(now * 2.5) * 0.14;
+    }
+
+    // Subtle limb sway
+    const sway = Math.sin(state.bobTimer) * 0.22;
+    av.armL.rotation.x = sway;
+    av.armR.rotation.x = -sway;
+    av.legL.rotation.x = -sway;
+    av.legR.rotation.x = sway;
+  }
+
+  function renderMirrors() {
+    const showReflAvatar = !(state.level === 3 && state.inOtherSide);
+    reflectionAvatar.group.visible = showReflAvatar;
+    mirrorOnlyGroup.visible = (state.level >= 2 && !state.inOtherSide);
+
+    const viewDir = new THREE.Vector3();
+    camera.getWorldDirection(viewDir);
+
+    for (let i = 0; i < mirrors.length; i++) {
+      const m = mirrors[i];
+      if (m.shattered) continue;
+
+      const dist = camera.position.distanceTo(m.pos);
+      if (dist > 16) continue;
+
+      // Only render if camera is in front of mirror
+      const toCam = new THREE.Vector3().subVectors(camera.position, m.pos);
+      if (toCam.dot(m.normal) <= 0.05) continue;
+
+      // Compute reflected virtual camera position
+      const dotPos = toCam.dot(m.normal);
+      const virtPos = camera.position.clone().addScaledVector(m.normal, -2 * dotPos);
+
+      // Compute reflected look target
+      const lookTarget = camera.position.clone().add(viewDir);
+      const toTarget = new THREE.Vector3().subVectors(lookTarget, m.pos);
+      const dotT = toTarget.dot(m.normal);
+      const virtTarget = lookTarget.clone().addScaledVector(m.normal, -2 * dotT);
+
+      m.cam.position.copy(virtPos);
+      m.cam.lookAt(virtTarget);
+      m.cam.updateMatrixWorld();
+
+      // Hide this mirror's own mesh during its render pass
+      m.mesh.visible = false;
+      renderer.setRenderTarget(m.rt);
+      renderer.render(scene, m.cam);
+      m.mesh.visible = true;
+    }
+
+    renderer.setRenderTarget(null);
+    reflectionAvatar.group.visible = false;
+    mirrorOnlyGroup.visible = false;
+  }
+
+  // =========================================================================
+  // 12. HUNTING ENTITY AI (LEVELS 3 & 4)
+  // =========================================================================
+  function updateEntity(dt, now) {
+    const dangerOverlay = document.getElementById('dangerOverlay');
+    if (!entity.active) {
+      dangerOverlay.style.opacity = '0';
+      audio.updateProximity(dt, 0);
+      return;
+    }
+
+    const cfg = DIFFICULTY_CONFIG[state.difficulty];
+    const dist = entity.pos.distanceTo(new THREE.Vector3(player.pos.x, 0, player.pos.z));
+    const detectRange = state.isCrouching ? cfg.detectRange * 0.62 : cfg.detectRange;
+
+    // Proximity fear & audio
+    const fear = Math.max(0, Math.min(1, 1 - (dist - 1.5) / 11));
+    dangerOverlay.style.opacity = String(fear * 0.85);
+    audio.updateProximity(dt, fear);
+
+    // Caught check
+    if (dist < 1.15) {
+      triggerGameOver('Your reflection caught you in the dark.');
+      return;
+    }
+
+    // Decide target: chase player if within range, else patrol waypoints
+    entity.chasing = dist < detectRange;
+    const target = entity.chasing
+      ? new THREE.Vector3(player.pos.x, 0, player.pos.z)
+      : entity.waypoints[entity.wpIndex];
+
+    const dir = new THREE.Vector3().subVectors(target, entity.pos);
+    dir.y = 0;
+    const dToTarget = dir.length();
+
+    if (!entity.chasing && dToTarget < 0.8) {
+      entity.wpIndex = (entity.wpIndex + 1) % entity.waypoints.length;
+    } else if (dToTarget > 0.05) {
+      dir.normalize();
+      const spd = entity.chasing ? cfg.entitySpeed : cfg.entitySpeed * 0.65;
+      const nx = entity.pos.x + dir.x * spd * dt;
+      const nz = entity.pos.z + dir.z * spd * dt;
+      if (!collidesAt(nx, entity.pos.z, 0.35)) entity.pos.x = nx;
+      if (!collidesAt(entity.pos.x, nz, 0.35)) entity.pos.z = nz;
+
+      entity.avatar.group.rotation.y = Math.atan2(-dir.x, -dir.z);
+    }
+
+    entity.avatar.group.position.copy(entity.pos);
+    // Creepy walk animation
+    const walk = Math.sin(now * (entity.chasing ? 11 : 6)) * 0.45;
+    entity.avatar.armL.rotation.x = walk;
+    entity.avatar.armR.rotation.x = -walk;
+    entity.avatar.legL.rotation.x = -walk;
+    entity.avatar.legR.rotation.x = walk;
+    entity.avatar.headGroup.rotation.z = Math.sin(now * 4) * 0.16;
+
+    // Entity footsteps
+    entity.stepTimer -= dt;
+    if (entity.stepTimer <= 0) {
+      if (dist < 14) audio.playFootstep(Math.max(0.08, fear * 0.55), 75);
+      entity.stepTimer = entity.chasing ? 0.35 : 0.6;
+    }
+  }
+
+  // =========================================================================
+  // 13. HORROR ATMOSPHERE EVENTS
+  // =========================================================================
+  function updateAtmosphere(dt, now) {
+    // Flickering room lights
+    roomLights.forEach(rl => {
+      rl.flickerTimer -= dt;
+      if (rl.flickerTimer <= 0) {
+        const drop = Math.random() < 0.25 ? 0.15 : 1.0;
+        rl.light.intensity = rl.baseIntensity * drop;
+        rl.flickerTimer = drop < 1 ? 0.08 + Math.random() * 0.12 : 1.5 + Math.random() * 4.5;
+      }
+    });
+
+    // Floating particles in Other Side
+    if (otherSideParticles.visible) {
+      otherSideParticles.rotation.y += dt * 0.08;
+    }
+
+    // Floating Soul Shards
+    soulShardMeshes.forEach((m, i) => {
+      if (m.visible) {
+        m.rotation.y += dt * 1.6;
+        m.position.y = 1.25 + Math.sin(now * 2.5 + i) * 0.12;
+      }
+    });
+
+    // Random psychological horror events
+    state.scareTimer -= dt;
+    if (state.scareTimer <= 0) {
+      const cfg = DIFFICULTY_CONFIG[state.difficulty];
+      state.scareTimer = cfg.scareFreq * (0.75 + Math.random() * 0.6);
+      const roll = Math.random();
+      if (roll < 0.35) {
+        audio.playWhisper();
+      } else if (roll < 0.65) {
+        // Phantom footsteps
+        audio.playFootstep(0.22, 90);
+        setTimeout(() => audio.playFootstep(0.18, 88), 420);
+        setTimeout(() => audio.playFootstep(0.14, 85), 840);
+      } else {
+        // Random door creak
+        audio.playDoorCreak();
+      }
+    }
+  }
+
+  // =========================================================================
+  // 14. HUD & UI MANAGEMENT
+  // =========================================================================
+  function updateHUD() {
+    const lvlTitles = {
+      1: 'Level 1 — The Beginning',
+      2: 'Level 2 — Something Is Wrong',
+      3: 'Level 3 — The Other Side',
+      4: 'Level 4 — The Final Reflection'
+    };
+    document.getElementById('hudLevel').textContent = lvlTitles[state.level];
+    document.getElementById('hudDiff').textContent = DIFFICULTY_CONFIG[state.difficulty].label;
+
+    let obj = '';
+    if (state.level === 1) {
+      if (state.inspectedMirrors.size < 2) {
+        obj = `Explore the house and inspect mirrors (${state.inspectedMirrors.size}/2).`;
+      } else if (!state.hasStudyKey) {
+        obj = 'Find the Brass Study Key (search the Bedroom).';
+      } else {
+        obj = 'Unlock the Study Door in the Main Hallway.';
+      }
+    } else if (state.level === 2) {
+      if (!state.hasMirrorShard) {
+        obj = 'Find 3 glowing digits inside the Living Room, Bathroom & Bedroom mirrors, then unlock the Study Puzzle Box.';
+      } else {
+        obj = 'Enter the glowing Portal Mirror at the end of the Main Hallway.';
+      }
+    } else if (state.level === 3) {
+      if (state.soulShardsCollected < 3) {
+        obj = `Avoid the Reflection Creature and collect 3 Soul Shards (${state.soulShardsCollected}/3).`;
+      } else {
+        obj = 'Return through the Hallway Portal Mirror!';
+      }
+    } else if (state.level === 4) {
+      if (!state.hasMasterKey) {
+        obj = `Shatter 3 Cursed Mirrors — Foyer, Living Room, Bathroom (${state.cursedMirrorsShattered}/3).`;
+      } else {
+        obj = 'Unlock the Front Exit Door in the Foyer and ESCAPE!';
+      }
+    }
+    document.getElementById('hudObjective').textContent = obj;
+
+    // Inventory badges
+    const inv = document.getElementById('hudInventory');
+    const items = [];
+    if (state.hasStudyKey) items.push('🔑 Brass Study Key');
+    if (state.hasMirrorShard) items.push('🪞 Silver Mirror Shard');
+    if (state.soulShardsCollected > 0) items.push(`💎 Soul Shards (${state.soulShardsCollected}/3)`);
+    if (state.hasMasterKey) items.push('🗝️ Front Door Master Key');
+
+    inv.innerHTML = items.length
+      ? items.map(t => `<div class="text-xs text-amber-200 bg-black/70 border border-amber-500/30 px-3 py-1.5 rounded-lg shadow">${t}</div>`).join('')
+      : `<div class="text-xs text-gray-500 italic bg-black/50 border border-white/10 px-3 py-1.5 rounded-lg">Empty</div>`;
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function resetLevel(lvl) {
+    state.level = lvl;
+    state.stamina = 100;
+    state.isCrouching = false;
+    state.flashlightOn = true;
+    flashlight.visible = true;
+    document.getElementById('hudFlashlight').textContent = 'ON';
+
+    // Reset player position
+    player.pos.set(0, 1.65, 11.5);
+    player.yaw = 0;
+    player.pitch = 0;
+
+    if (lvl === 1) {
+      state.elapsedTime = 0;
+      state.inspectedMirrors.clear();
+      state.hasStudyKey = false;
+      state.studyUnlocked = false;
+      state.hasMirrorShard = false;
+      state.portalActive = false;
+      state.soulShardsCollected = 0;
+      state.cursedMirrorsShattered = 0;
+      state.hasMasterKey = false;
+      state.inOtherSide = false;
+      studyKeyMesh.visible = true;
+      interactables.find(i => i.id === 'study_key').active = true;
+      rebuildMirrorClues();
+      // Relock study door
+      const sd = doors.find(d => d.id === 'study_door');
+      if (sd) { sd.locked = true; sd.isOpen = false; sd.targetAngle = sd.baseRotY; sd.collider.active = true; }
+      mirrors.forEach(m => { m.shattered = false; m.crackMesh.visible = false; });
+      entity.active = false;
+      entity.avatar.group.visible = false;
+      otherSideParticles.visible = false;
+      scene.background.setHex(0x060609);
+      scene.fog.color.setHex(0x060609);
+      scene.fog.density = 0.085;
+      ambientLight.color.setHex(0x1b2030);
+    } else if (lvl === 3) {
+      state.soulShardsCollected = 0;
+      enterOtherSide();
+    } else if (lvl === 4) {
+      state.cursedMirrorsShattered = 0;
+      state.hasMasterKey = false;
+      mirrors.forEach(m => { m.shattered = false; m.crackMesh.visible = false; });
+      exitOtherSide();
+    }
+    updateHUD();
+  }
+
+  function startGame() {
+    audio.init();
+    document.getElementById('mainMenu').classList.add('hidden');
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    document.getElementById('victoryScreen').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    resetLevel(1);
+    state.mode = 'playing';
+    showSubtitle('I am trapped inside this house... Why do the mirrors feel so cold?', 5000);
+    canvas.requestPointerLock();
+  }
+
+  function triggerGameOver(reason) {
+    state.mode = 'gameover';
+    audio.playHorrorSting(1.3);
+    triggerScreenFlash(400);
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.getElementById('hud').classList.add('hidden');
+    document.getElementById('pointerLockPrompt').classList.add('hidden');
+    document.getElementById('deathReason').textContent = reason;
+    document.getElementById('gameOverScreen').classList.remove('hidden');
+  }
+
+  function triggerVictory() {
+    state.mode = 'victory';
+    audio.playPickup();
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.getElementById('hud').classList.add('hidden');
+    document.getElementById('pointerLockPrompt').classList.add('hidden');
+    document.getElementById('victoryTime').textContent = formatTime(state.elapsedTime);
+    document.getElementById('victoryDiff').textContent = DIFFICULTY_CONFIG[state.difficulty].label;
+    document.getElementById('victoryScreen').classList.remove('hidden');
+  }
+
+  // =========================================================================
+  // 15. INPUT & EVENT LISTENERS
+  // =========================================================================
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (state.mode === 'playing') {
+      if (e.code === 'KeyE' && currentInteractable) {
+        currentInteractable.action();
+      } else if (e.code === 'KeyF') {
+        state.flashlightOn = !state.flashlightOn;
+        flashlight.visible = state.flashlightOn;
+        document.getElementById('hudFlashlight').textContent = state.flashlightOn ? 'ON' : 'OFF';
+        audio.playPickup();
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+        state.isCrouching = !state.isCrouching;
+      } else if (e.code === 'Escape') {
+        openPauseMenu();
+      }
+    } else if (state.mode === 'paused' && e.code === 'Escape') {
+      resumeFromPause();
+    } else if (state.mode === 'keypad' && e.code === 'Escape') {
+      closeKeypad();
+    }
+  });
+
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  window.addEventListener('mousemove', e => {
+    if (state.mode !== 'playing' || document.pointerLockElement !== canvas) return;
+    const sens = 0.0022 * state.sensitivity;
+    player.yaw -= e.movementX * sens;
+    player.pitch -= e.movementY * sens;
+    player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas;
+    if (!locked && state.mode === 'playing') {
+      document.getElementById('pointerLockPrompt').classList.remove('hidden');
+    } else {
+      document.getElementById('pointerLockPrompt').classList.add('hidden');
+    }
+  });
+
+  function openPauseMenu() {
+    state.mode = 'paused';
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.getElementById('pointerLockPrompt').classList.add('hidden');
+    document.getElementById('pauseMenu').classList.remove('hidden');
+  }
+
+  function resumeFromPause() {
+    document.getElementById('pauseMenu').classList.add('hidden');
+    state.mode = 'playing';
+    canvas.requestPointerLock();
+  }
+
+  // UI Buttons
+  document.querySelectorAll('.diff-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      state.difficulty = btn.dataset.diff;
+    });
+  });
+
+  document.getElementById('btnPlay').addEventListener('click', startGame);
+  document.getElementById('btnResumeLock').addEventListener('click', () => {
+    audio.init();
+    canvas.requestPointerLock();
+  });
+  document.getElementById('btnResume').addEventListener('click', resumeFromPause);
+  document.getElementById('btnRestartLevel').addEventListener('click', () => {
+    document.getElementById('pauseMenu').classList.add('hidden');
+    resetLevel(state.level);
+    state.mode = 'playing';
+    canvas.requestPointerLock();
+  });
+  document.getElementById('btnMainMenu').addEventListener('click', () => {
+    document.getElementById('pauseMenu').classList.add('hidden');
+    document.getElementById('hud').classList.add('hidden');
+    document.getElementById('mainMenu').classList.remove('hidden');
+    state.mode = 'menu';
+  });
+  document.getElementById('btnRetryLevel').addEventListener('click', () => {
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    resetLevel(state.level);
+    state.mode = 'playing';
+    canvas.requestPointerLock();
+  });
+  document.getElementById('btnGameOverMenu').addEventListener('click', () => {
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    document.getElementById('mainMenu').classList.remove('hidden');
+    state.mode = 'menu';
+  });
+  document.getElementById('btnVictoryMenu').addEventListener('click', () => {
+    document.getElementById('victoryScreen').classList.add('hidden');
+    document.getElementById('mainMenu').classList.remove('hidden');
+    state.mode = 'menu';
+  });
+
+  // Settings Modal
+  const settingsModal = document.getElementById('settingsModal');
+  document.getElementById('btnOpenSettings').addEventListener('click', () => settingsModal.classList.remove('hidden'));
+  document.getElementById('btnPauseSettings').addEventListener('click', () => settingsModal.classList.remove('hidden'));
+  document.getElementById('btnCloseSettings').addEventListener('click', () => settingsModal.classList.add('hidden'));
+
+  document.getElementById('optSens').addEventListener('input', e => {
+    state.sensitivity = parseFloat(e.target.value);
+    document.getElementById('valSens').textContent = `${state.sensitivity.toFixed(1)}x`;
+  });
+  document.getElementById('optVol').addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    audio.setVolume(v);
+    document.getElementById('valVol').textContent = `${Math.round(v * 100)}%`;
+  });
+  document.getElementById('optMirror').addEventListener('change', e => {
+    state.mirrorRes = parseInt(e.target.value, 10);
+    const labels = { 256: 'Low', 512: 'Medium', 1024: 'High' };
+    document.getElementById('valMirror').textContent = labels[state.mirrorRes];
+    mirrors.forEach(m => m.rt.setSize(state.mirrorRes, state.mirrorRes));
+  });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // =========================================================================
+  // 16. MAIN GAME LOOP
+  // =========================================================================
+  let lastTime = performance.now();
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    const sec = now * 0.001;
+
+    // Smooth door rotation
+    doors.forEach(d => {
+      d.pivot.rotation.y += (d.targetAngle - d.pivot.rotation.y) * Math.min(1, dt * 6);
+    });
+
+    if (state.mode === 'menu') {
+      // Atmospheric live 3D camera pan in Foyer/Hallway
+      camera.position.set(Math.sin(sec * 0.25) * 1.6, 1.8, 9.5 + Math.cos(sec * 0.2) * 1.2);
+      camera.lookAt(0, 1.5, -2);
+      flashlight.position.copy(camera.position);
+      flashTarget.position.set(0, 1.4, -2);
+      updateAtmosphere(dt, sec);
+      renderMirrors();
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (state.mode === 'playing') {
+      state.elapsedTime += dt;
+      document.getElementById('hudTimer').textContent = formatTime(state.elapsedTime);
+
+      // Movement
+      const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+      const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+      const move = new THREE.Vector3();
+      if (keys['KeyW']) move.add(forward);
+      if (keys['KeyS']) move.sub(forward);
+      if (keys['KeyD']) move.add(right);
+      if (keys['KeyA']) move.sub(right);
+
+      const isMoving = move.lengthSq() > 0;
+      const wantsRun = (keys['ShiftLeft'] || keys['ShiftRight']) && isMoving && !state.isCrouching && state.stamina > 2;
+      const cfg = DIFFICULTY_CONFIG[state.difficulty];
+
+      let speed = 3.2;
+      if (state.isCrouching) speed = 1.75;
+      else if (wantsRun) {
+        speed = 5.2;
+        state.stamina = Math.max(0, state.stamina - 28 * dt);
+      } else {
+        state.stamina = Math.min(100, state.stamina + cfg.staminaRegen * dt);
+      }
+
+      document.getElementById('staminaBar').style.width = `${state.stamina}%`;
+      document.getElementById('hudStance').textContent = state.isCrouching ? 'Crouching' : (wantsRun ? 'Running' : 'Standing');
+
+      if (isMoving) {
+        move.normalize().multiplyScalar(speed * dt);
+        if (!collidesAt(player.pos.x + move.x, player.pos.z)) player.pos.x += move.x;
+        if (!collidesAt(player.pos.x, player.pos.z + move.z)) player.pos.z += move.z;
+
+        state.bobTimer += dt * (wantsRun ? 13 : (state.isCrouching ? 6 : 9));
+        state.stepTimer -= dt;
+        if (state.stepTimer <= 0) {
+          audio.playFootstep(state.isCrouching ? 0.14 : (wantsRun ? 0.45 : 0.28));
+          state.stepTimer = wantsRun ? 0.32 : (state.isCrouching ? 0.65 : 0.48);
+        }
+      }
+
+      // Smooth crouch height + head bob + screen shake
+      const targetEye = state.isCrouching ? 1.05 : 1.65;
+      player.eyeHeight += (targetEye - player.eyeHeight) * Math.min(1, dt * 10);
+      const bobY = isMoving ? Math.sin(state.bobTimer) * 0.045 : 0;
+
+      let sx = 0, sy = 0;
+      if (state.shakeTime > 0) {
+        state.shakeTime -= dt;
+        sx = (Math.random() - 0.5) * state.shakeIntensity;
+        sy = (Math.random() - 0.5) * state.shakeIntensity;
+      }
+
+      camera.position.set(player.pos.x + sx, player.eyeHeight + bobY + sy, player.pos.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = player.yaw;
+      camera.rotation.x = player.pitch;
+
+      // Update Flashlight
+      flashlight.position.copy(camera.position);
+      const lookDir = new THREE.Vector3();
+      camera.getWorldDirection(lookDir);
+      flashTarget.position.copy(camera.position).addScaledVector(lookDir, 6);
+
+      document.getElementById('hudRoom').textContent = `Location: ${getCurrentRoomName(player.pos.x, player.pos.z)}`;
+
+      updateInteractionRay();
+      updateReflectionAvatar(dt, sec);
+      updateEntity(dt, sec);
+      updateAtmosphere(dt, sec);
+    }
+
+    renderMirrors();
+    renderer.render(scene, camera);
+  }
+
+  // Initialize on window load
+  window.onload = function () {
+    buildHouse();
+    buildItemsAndClues();
+    initKeypadUI();
+    updateHUD();
+    requestAnimationFrame(animate);
+  };
+})();
+</script>
+</body>
+</html>
